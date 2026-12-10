@@ -7,6 +7,12 @@
 // time but no usage, and the projection would otherwise swing through the day. The statusline
 // reads CLAUDE_DAY_START_HOUR to move it; this view can't see that variable and keeps 8.
 //
+// Working days: a day outside the set adds no usable time, so a weekend that isn't worked
+// neither moves the even pace nor counts toward the run-out forecast. The set is module state,
+// set by setWorkDays (the app passes shared `agent-usage.workDays`), because this file can't
+// read the app's settings. The statusline copy has no such setting and counts every day, so
+// pace.test.mjs compares the two only with the default.
+//
 // Nothing here touches the app, so it runs under node.
 
 export const DAY_START_HOUR = 8;
@@ -28,6 +34,25 @@ export const BURN_KEEP_MS = 90 * 60_000;
 const BURN_MIN_SPAN_MS = 20 * 60_000;
 const BURN_MIN_RISE = 2;
 const BURN_HORIZON_MS = 8 * HOUR_MS;
+
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+let workDays = new Set(EVERY_DAY);
+
+// `days`: Date.getDay() numbers (0 = Sunday). Anything that isn't a non-empty list of those
+// puts every day back, so a bad setting can't leave a week with no usable time.
+export function setWorkDays(days) {
+  const ok = Array.isArray(days) ? days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [];
+  workDays = new Set(ok.length ? ok : EVERY_DAY);
+}
+
+// "" for every day (so snapshots made before the setting keep matching), else the days.
+export function workDaysSig() {
+  return workDays.size === 7 ? "" : `|days:${[...workDays].sort().join("")}`;
+}
+
+export function isWorkDay(dayMs) {
+  return workDays.has(new Date(dayMs).getDay());
+}
 
 export function localMidnight(ms) {
   const m = new Date(ms);
@@ -54,7 +79,7 @@ export function usableMsBetween(from, to, maxDays = PACE_MAX_DAYS) {
   let day = localMidnight(from);
   for (let i = 0; i < maxDays && day < to; i++) {
     const end = nextLocalMidnight(day);
-    total += Math.max(0, Math.min(end, to) - Math.max(usableStart(day), from));
+    if (isWorkDay(day)) total += Math.max(0, Math.min(end, to) - Math.max(usableStart(day), from));
     day = end;
   }
   return total;
@@ -67,8 +92,8 @@ export function addUsableMs(from, ms, maxDays = PACE_MAX_DAYS) {
   for (let i = 0; i < maxDays; i++) {
     const end = nextLocalMidnight(day);
     const start = Math.max(usableStart(day), from);
-    const span = Math.max(0, end - start);
-    if (left <= span) return Math.trunc(start + left); // as a Date would hold it
+    const span = isWorkDay(day) ? Math.max(0, end - start) : 0;
+    if (span > 0 && left <= span) return Math.trunc(start + left); // as a Date would hold it
     left -= span;
     day = end;
   }
@@ -142,13 +167,13 @@ export function evenAt(start, end, t, maxDays = PACE_MAX_DAYS) {
 }
 
 // Every moment in [from, to] where the even pace or the projection changes slope: the ends,
-// each 08:00 and each midnight. Straight lines between them draw the staircase exactly.
+// each 08:00 and each midnight (a day off has no 08:00, but its midnights stay). Straight lines between them draw the staircase exactly.
 export function bends(from, to, maxDays = PACE_MAX_DAYS) {
   const out = [from];
   let day = localMidnight(from);
   for (let i = 0; i < maxDays + 1 && day < to; i++) {
     const s = usableStart(day), e = nextLocalMidnight(day);
-    if (s > from && s < to) out.push(s);
+    if (isWorkDay(day) && s > from && s < to) out.push(s);
     if (e > from && e < to) out.push(e);
     day = e;
   }

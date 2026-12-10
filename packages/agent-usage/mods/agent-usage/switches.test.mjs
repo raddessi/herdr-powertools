@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, agentsOn } from "./usage-agents.js";
-import { HOUR_MS, WEEK_MS } from "./pace.js";
+import { HOUR_MS, WEEK_MS, setWorkDays, workDaysSig, isWorkDay } from "./pace.js";
 import { byDanger, limitBlock, verdict, widgetRows } from "./limits.js";
 import * as rules from "./model-rules.js";
 
@@ -14,7 +14,7 @@ test("the widget applies switches on redraw and ignores a poll for the old selec
   const now = Date.now(), week = { at: now, pct: 0, resets: now + WEEK_MS };
   const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS } } };
   const shared = key => state[key];
-  const mod = view(source("glance.js"), { shared, checking: () => true, AGENTS, agentsOn, widgetRows,
+  const mod = view(source("glance.js"), { shared, checking: () => true, AGENTS, agentsOn, widgetRows, setWorkDays,
     theme: () => ({}), layout: () => null });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows.map(r => r.agent);
@@ -44,7 +44,7 @@ test("the open panel discards a superseded collection and refreshes the latest s
   const state = {};
   const shared = k => state[k];
   let finish;
-  const mod = view(source("main.js"), { ...rules, HOUR_MS, AGENT_LIST: AGENTS, AGENT_IDS, agentsOn, shared,
+  const mod = view(source("main.js"), { ...rules, HOUR_MS, AGENT_LIST: AGENTS, AGENT_IDS, agentsOn, shared, applyWorkDays: () => setWorkDays(shared("agent-usage.workDays")), workDaysSig, isWorkDay,
     appHome: () => "/fixture", machines: () => [], exec: () => new Promise(resolve => { finish = resolve; }) });
   const old = mod.collect(cx);
   state["agent-usage.claude"] = false;

@@ -40,9 +40,9 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
-import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
+import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS, isWorkDay, workDaysSig } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
-import Glance, { agentIcon, publishLimits, DASHBOARD_LIMITS } from "./glance.js";
+import Glance, { agentIcon, publishLimits, applyWorkDays, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
@@ -56,7 +56,9 @@ const collectDevcontainers = () => shared("agent-usage.collectDevcontainers") !=
 // (model-rules.js).
 const modelRules = () => cleanRules(shared(RULES));
 const modelPrices = () => cleanPrices(shared(PRICES));
-const rulesNow = () => rulesSig(modelRules(), modelPrices());
+// The working days change the pace figures the snapshot holds, so they are part of its key.
+const rulesKey = (rules, prices) => rulesSig(rules, prices) + workDaysSig();
+const rulesNow = () => { applyWorkDays(); return rulesKey(modelRules(), modelPrices()); };
 const SETTINGS_MOD = "powertools-settings";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 // Collected again while open, only while Herdr is the active app: every EVERY, or every
@@ -378,6 +380,7 @@ export default class Usage extends View {
       const dir = HERE();
       const tz = this.localTz ?? null;
       const withDevcontainers = collectDevcontainers();
+      applyWorkDays();
       const rules = modelRules(), prices = modelPrices();
       const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`)];
       const local = exec("node", [`${dir}/collect.mjs`, ...flags], { timeout: COLLECT_TIMEOUT })
@@ -455,7 +458,7 @@ export default class Usage extends View {
       const lx = data.codex;
       // `agents`: the agents that were on (usage-agents.js), so the next open shows no other's.
       const snap = {
-        v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesSig(rules, prices), weeks, claims,
+        v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesKey(rules, prices), weeks, claims,
         codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
@@ -1170,7 +1173,7 @@ export default class Usage extends View {
       .child(tabs ? this.switcher(t) : h_flex().gap(7).items_center().text_size(BODY).font_semibold()
         .child(agentIcon(agent, 14)).child(div().child(windowName(agent, this.snap.weeks[agent]))))
       .child(div().flex_1());
-    if (last) title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child("shaded: 00–08, not counted"));
+    if (last) title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child(workDaysSig() ? "shaded: nights and days off, not counted" : "shaded: 00–08, not counted"));
     return v_flex().flex_1().min_w(0)
       .child(title)
       .child(this.week(t, agent, lay.chart))
@@ -1198,9 +1201,10 @@ export default class Usage extends View {
     const full = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
     const last = w.tops[w.tops.length - 1];
     const usedNow = last[last.length - 1];
-    // Nights, 00:00 to the start of the usable day: the even pace and the projection rest there.
+    // Nights, 00:00 to the start of the usable day, and the whole of a day off: the even pace and
+    // the projection rest there.
     for (let d = localMidnight(w.start); d < w.end; d = nextLocalMidnight(d)) {
-      const a = Math.max(d, w.start), b = Math.min(usableStart(d), w.end);
+      const a = Math.max(d, w.start), b = Math.min(isWorkDay(d) ? usableStart(d) : nextLocalMidnight(d), w.end);
       if (b > a) box.child(div().absolute().left(x(a)).top(y0).w(Math.max(1, x(b) - x(a))).h(y1 - y0).bg(fade(t.hover, 0.5)));
     }
     // The dry stretch: from the moment the projection reaches 100% (to the half hour) to the reset.
@@ -2054,6 +2058,7 @@ export default class Usage extends View {
 
   render(cx) {
     if (this.glance) return this.glance.render(cx);
+    applyWorkDays();
     const t0 = Date.now();
     const el = this.draw(cx);
     this.drawMost = Math.max(this.drawMost, Date.now() - t0);

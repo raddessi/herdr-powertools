@@ -21,7 +21,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor } from "./limits.js";
 import { AGENTS, agentsOn } from "./usage-agents.js";
-import { WEEK_MS } from "./pace.js";
+import { WEEK_MS, setWorkDays } from "./pace.js";
 import { sh } from "./sh.js";
 
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
@@ -88,6 +88,12 @@ function snapshotLimits(s) {
   const claude = w?.at != null ? { at: w.at, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, samples: w.samples ?? [], fiveHour: w.fiveHour ?? null } : null;
   return { at: s.at, agents: s.agents, claude, codex: snapshotCodex(s), copilot: snapshotCopilot(s) };
 }
+
+// The person's working days (shared `agent-usage.workDays`, Date.getDay() numbers, unset: every
+// day) go to pace.js before anything is drawn or collected. The dialog and the widget are
+// copies of one module, so both call this.
+export const WORK_DAYS = "agent-usage.workDays";
+export function applyWorkDays() { setWorkDays(shared(WORK_DAYS)); }
 
 export function publishLimits(s) {
   const previous = shared(DASHBOARD_LIMITS);
@@ -265,6 +271,7 @@ export default class Glance {
   }
 
   render(cx) {
+    applyWorkDays();
     const now = Date.now();
     this.syncDashboard(now);
     const enabled = agentsOn(shared);
